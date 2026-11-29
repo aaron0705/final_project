@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Driver Monitor Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css?v=3">
+</head>
+<body data-status="NO_SIGNAL">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◉</span>
+      <div>
+        <h1>Giám sát trạng thái tài xế</h1>
+        <p>Phân tích hướng đầu bằng AI trên hệ thống nhúng</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="pill" id="connPill"><i class="dot"></i><span id="connText">Đang kết nối…</span></span>
+      <div class="select">Nguồn hình ảnh
+        <span class="pill" id="srcPill"><i class="dot"></i><b id="srcSelect">Đang dò webcam…</b></span>
+      </div>
+
+  </header>
+
+  <main class="grid">
+    <!-- VIDEO -->
+    <section class="card video-card">
+      <div class="video-wrap" id="videoWrap">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="overlay" class="overlay"></canvas>
+        <div class="video-empty" id="videoEmpty">Đang dò webcam…</div>
+        <div class="badge-status" id="videoBadge">--</div>
+        <div class="badge-dir" id="videoDir">--</div>
+        <div class="alarm-banner" id="alarmBanner" hidden>
+          <span class="icon">⚠</span>
+          <span id="alarmText">CẢNH BÁO</span>
+        </div>
+      </div>
+      <div class="cam-bar" id="camBar" hidden>
+        <select id="camDevice" title="Chọn webcam"></select>
+        <button id="recBtn" class="btn rec" type="button">⏺ Ghi hình</button>
+        <span class="rec-timer" id="recTimer" hidden>00:00</span>
+        <label class="chk"><input type="checkbox" id="relayChk" checked> Gửi khung hình cho AI</label>
+        <span class="cam-info" id="camInfo"></span>
+      </div>
+    </section>
+
+    <!-- TRẠNG THÁI -->
+    <section class="card status-card">
+      <h2>Driver Status</h2>
+      <div class="status-big" id="statusBig">--</div>
+      <div class="status-sub" id="statusSub">Chờ dữ liệu…</div>
+      <div class="timer">
+        <div class="timer-head">
+          <span>Thời gian lệch hướng</span>
+          <b id="timerText">0.0 / 2.0 s</b>
+        </div>
+        <div class="bar"><div class="bar-fill" id="timerFill"></div></div>
+      </div>
+      <div class="warn-box" id="warnBox">
+        <h3>Warning</h3>
+        <p id="warnMsg">Không có cảnh báo</p>
+      </div>
+    </section>
+
+    <!-- HEAD POSE -->
+    <section class="card pose-card">
+      <h2>Head Pose</h2>
+      <div class="pose-layout">
+        <div class="radar" id="radar">
+          <div class="ring r1"></div><div class="ring r2"></div>
+          <div class="axis h"></div><div class="axis v"></div>
+          <div class="zone" id="zone"></div>
+          <div class="head" id="headDot"><span class="nose"></span></div>
+          <span class="lbl l-up">LÊN</span><span class="lbl l-down">XUỐNG</span>
+          <span class="lbl l-left">TRÁI</span><span class="lbl l-right">PHẢI</span>
+        </div>
+        <div class="metrics">
+          <div class="metric main">
+            <span class="k">Direction</span>
+            <span class="v" id="mDirection">--</span>
+          </div>
+          <div class="metric"><span class="k">Yaw</span><span class="v" id="mYaw">0.0°</span>
+            <div class="mbar"><i id="bYaw"></i></div></div>
+          <div class="metric"><span class="k">Pitch</span><span class="v" id="mPitch">0.0°</span>
+            <div class="mbar"><i id="bPitch"></i></div></div>
+          <div class="metric"><span class="k">Roll</span><span class="v" id="mRoll">0.0°</span>
+            <div class="mbar"><i id="bRoll"></i></div></div>
+          <div class="metric"><span class="k">Confidence</span><span class="v" id="mConf">--</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOG -->
+    <section class="card log-card">
+      <div class="log-head">
+        <h2>Nhật ký sự kiện</h2>
+        <button id="clearLog" class="btn small" type="button">Xoá</button>
+      </div>
+      <ul id="log" class="log"></ul>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=3"></script>
+</body>
+</html>
