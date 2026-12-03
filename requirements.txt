@@ -1,5 +1,11 @@
 onnx
 onnxruntime
 numpy==1.26.4
-opencv-python
+opencv-python-headless
 ultralytics
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.0
+pytest>=8.0
+httpx>=0.27
+

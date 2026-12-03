@@ -17,9 +17,7 @@
     </div>
     <div class="top-actions">
       <span class="pill" id="connPill"><i class="dot"></i><span id="connText">Đang kết nối…</span></span>
-      <div class="select">Nguồn hình ảnh
-        <span class="pill" id="srcPill"><i class="dot"></i><b id="srcSelect">Đang dò webcam…</b></span>
-      </div>
+      <span class="pill" id="camPill"><i class="dot"></i><span id="camText">Đang kết nối camera Pi…</span></span>
 
   </header>
 
@@ -27,22 +25,15 @@
     <!-- VIDEO -->
     <section class="card video-card">
       <div class="video-wrap" id="videoWrap">
-        <video id="video" autoplay muted playsinline></video>
+        <img id="video" src="/stream.mjpg" alt="Luồng hình từ USB camera trên Raspberry Pi">
         <canvas id="overlay" class="overlay"></canvas>
-        <div class="video-empty" id="videoEmpty">Đang dò webcam…</div>
+        <div class="video-empty" id="videoEmpty">Đang chờ USB camera trên Raspberry Pi…</div>
         <div class="badge-status" id="videoBadge">--</div>
         <div class="badge-dir" id="videoDir">--</div>
         <div class="alarm-banner" id="alarmBanner" hidden>
           <span class="icon">⚠</span>
           <span id="alarmText">CẢNH BÁO</span>
         </div>
-      </div>
-      <div class="cam-bar" id="camBar" hidden>
-        <select id="camDevice" title="Chọn webcam"></select>
-        <button id="recBtn" class="btn rec" type="button">⏺ Ghi hình</button>
-        <span class="rec-timer" id="recTimer" hidden>00:00</span>
-        <label class="chk"><input type="checkbox" id="relayChk" checked> Gửi khung hình cho AI</label>
-        <span class="cam-info" id="camInfo"></span>
       </div>
     </section>
 

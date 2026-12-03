@@ -3,7 +3,7 @@
 docker build -t onnx-python .
 
 # Run docker images
-docker run --rm onnx-python
+docker run --rm -it --privileged --entrypoint /bin/bash  --mount type=bind,source=/home/antran/final_project/final_project,target=/final_project -p 8000:8000  onnx-python
 =======
 # Dashboard giám sát trạng thái tài xế
 

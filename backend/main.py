@@ -1,31 +1,91 @@
 """Dashboard giám sát tài xế - backend FastAPI + WebSocket.
 
 Luồng dữ liệu thật:
-  Webcam -> trình duyệt -> /ws/camera -> /stream.mjpg -> AI -> POST /api/pose -> /ws -> dashboard
+  USB camera trên Raspberry Pi -> OpenCV -> /stream.mjpg -> AI -> POST /api/pose -> /ws -> dashboard
 
 Chạy:  uvicorn main:app --reload --port 8000   (trong thư mục backend/)
 """
 import asyncio
 import json
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
+import cv2
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from alert import NO_FACE, AlertEngine, classify_direction
+from .alert import NO_FACE, AlertEngine, classify_direction
+
+from model.yolo import YoloOnnx
+from model.efficientNet import EfficientNet
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
+ONNX_DIR = BASE_DIR / "model" / "onnx"
+
 WARN_AFTER = float(os.getenv("WARN_AFTER", "2.0"))
 AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", os.getenv("LIVE_TIMEOUT", "2.0")))   # AI không gửi dữ liệu quá X giây -> NO_SIGNAL
+CAMERA_DEVICE = os.getenv("CAMERA_DEVICE", "0")
+CAMERA_WIDTH = int(os.getenv("CAMERA_WIDTH", "640"))
+CAMERA_HEIGHT = int(os.getenv("CAMERA_HEIGHT", "480"))
+CAMERA_FPS = int(os.getenv("CAMERA_FPS", "15"))
 
 VALID_DIRECTIONS = {"FORWARD", "LEFT", "RIGHT", "UP", "DOWN", "NO_FACE"}
+
+CLASS_NAMES = [
+    "back",
+    "down",
+    "left",
+    "right",
+    "straight"
+]
+
+YOLO_INPUT_SIZE = (640, 640)
+EFFICIENTNET_INPUT_SIZE = (224, 224)
+
+YOLO_THRESHOLD = 0.3
+EFFICIENTNET_THRESHOLD = 0.3
+
+yolo = YoloOnnx(
+    model_path=str(ONNX_DIR / "yolo.onnx"),
+    input_size=YOLO_INPUT_SIZE,
+    score_threshold=YOLO_THRESHOLD
+)
+
+efficient_net = EfficientNet(
+    model_path=str(ONNX_DIR / "lastest_efficientnet.onnx"),
+    input_size=EFFICIENTNET_INPUT_SIZE,
+    score_threshold=EFFICIENTNET_THRESHOLD,
+    class_names=CLASS_NAMES,
+    output_is_logits=True
+)
+
+def draw_result(image, bbox, label, score):
+    x1, y1, x2, y2 = bbox
+
+    cv2.rectangle(
+        image,
+        (x1, y1),
+        (x2, y2),
+        (0, 255, 0),
+        2
+    )
+
+    cv2.putText(
+        image,
+        f"{label}: {score:.2f}",
+        (x1, max(y1 - 10, 20)),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (0, 255, 0),
+        2
+    )
 
 
 class PoseIn(BaseModel):
@@ -62,7 +122,7 @@ class Hub:
         self.engine = AlertEngine(warn_after=WARN_AFTER)
         self.last_ai = 0.0                       # lần gần nhất AI gửi dữ liệu (monotonic)
         self.last_message: dict = self._empty_message()
-        # khung hình webcam do trình duyệt gửi lên, để AI đọc qua /stream.mjpg
+        # Khung hình được camera USB gắn trực tiếp với máy chạy backend (Pi) đọc.
         self.frame: Optional[bytes] = None
         self.frame_seq = 0
         self.frame_time = 0.0
@@ -146,6 +206,131 @@ class Hub:
 hub = Hub()
 
 
+class PiCamera:
+    """Đọc camera USB trên chính Raspberry Pi, không dùng camera trình duyệt."""
+
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    @staticmethod
+    def _source():
+        # CAMERA_DEVICE có thể là số (0) hoặc thiết bị V4L2 (/dev/video0).
+        return int(CAMERA_DEVICE) if CAMERA_DEVICE.isdigit() else CAMERA_DEVICE
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._capture_loop, name="usb-camera", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=3)
+
+    def _capture_loop(self) -> None:
+        delay = 1.0 / max(CAMERA_FPS, 1)
+        while not self._stop.is_set():
+            cap = None
+            try:
+                # Raspberry Pi/Linux: explicitly use V4L2 and honor CAMERA_DEVICE
+                # (either an index such as "0" or a path such as "/dev/video0").
+                cap = cv2.VideoCapture(self._source(), cv2.CAP_V4L2)
+                if not cap.isOpened():
+                    print(f"Cannot open camera: {CAMERA_DEVICE}")
+                    self._stop.wait(2)
+                    continue
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAMERA_WIDTH)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAMERA_HEIGHT)
+                cap.set(cv2.CAP_PROP_FPS, CAMERA_FPS)
+                while not self._stop.is_set():
+                    started = time.monotonic()
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        break
+
+                    original_height, original_width = frame.shape[:2]
+
+                    yolo_result = yolo.predict(frame)
+
+                    if yolo_result is None:
+                        print("No driver detected")
+
+                    else:
+                        print("YOLO RESULT:", yolo_result)
+                        x, y, width, height = yolo_result["bbox"]
+
+                        scale_x = original_width / YOLO_INPUT_SIZE[1]
+                        scale_y = original_height / YOLO_INPUT_SIZE[0]
+
+                        x1 = max(
+                            0,
+                            int((x - width / 2) * scale_x)
+                        )
+
+                        y1 = max(
+                            0,
+                            int((y - height / 2) * scale_y)
+                        )
+
+                        x2 = min(
+                            original_width,
+                            int((x + width / 2) * scale_x)
+                        )
+
+                        y2 = min(
+                            original_height,
+                            int((y + height / 2) * scale_y)
+                        )
+
+                        if x2 > x1 and y2 > y1:
+                            driver_image = frame[y1:y2, x1:x2]
+
+                            efficient_net_result = efficient_net.predict(
+                                driver_image
+                            )
+
+                            label = (
+                                efficient_net_result["class_name"]
+                                if efficient_net_result["is_valid"]
+                                else "Unknown"
+                            )
+
+                            score = efficient_net_result["score"]
+
+                            draw_result(
+                                frame,
+                                (x1, y1, x2, y2),
+                                label,
+                                score
+                            )
+
+                            print(
+                                f"Detected behavior: {label}, "
+                                f"confidence: {score:.4f}"
+                            )
+
+                        else:
+                            print("Invalid bounding box")
+
+                    encoded, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    if encoded:
+                        hub.set_frame(jpeg.tobytes())
+                    self._stop.wait(max(0.0, delay - (time.monotonic() - started)))
+            except Exception as exc:
+                # Reopen after transient camera or V4L2 errors.
+                print(f"Camera capture error: {exc}")
+            finally:
+                if cap is not None:
+                    cap.release()
+            self._stop.wait(1)
+
+
+pi_camera = PiCamera()
+
+
 async def watchdog_task() -> None:
     """Nếu AI ngừng gửi dữ liệu thì báo NO_SIGNAL (xử lý trường hợp kết nối bị gián đoạn)."""
     while True:
@@ -158,9 +343,11 @@ async def watchdog_task() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    pi_camera.start()
     task = asyncio.create_task(watchdog_task())
     yield
     task.cancel()
+    pi_camera.stop()
 
 
 app = FastAPI(title="Driver Monitoring Dashboard", lifespan=lifespan)
@@ -222,34 +409,17 @@ async def ws_ingest(ws: WebSocket):
         pass
 
 
-# ---------------------------------------------------------------- Webcam relay
-MAX_FRAME_BYTES = 2_000_000
-
-
-@app.websocket("/ws/camera")
-async def ws_camera(ws: WebSocket):
-    """Trình duyệt gửi từng khung hình webcam (JPEG nhị phân) lên đây."""
-    await ws.accept()
-    try:
-        while True:
-            data = await ws.receive_bytes()
-            if 2 < len(data) <= MAX_FRAME_BYTES and data[:2] == b"\xff\xd8":     # chỉ nhận JPEG hợp lệ
-                hub.set_frame(data)
-    except (WebSocketDisconnect, RuntimeError):
-        pass
-
-
 @app.get("/api/frame.jpg")
 def latest_frame():
-    """Khung hình webcam mới nhất (một ảnh JPEG)."""
+    """Khung hình mới nhất từ USB camera gắn vào Pi."""
     if hub.frame is None:
-        raise HTTPException(404, "chưa có khung hình webcam, hãy mở dashboard và cho phép dùng webcam")
+        raise HTTPException(503, "Chưa nhận được hình từ USB camera trên Pi")
     return Response(hub.frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/stream.mjpg")
 async def mjpeg_stream():
-    """Luồng MJPEG của webcam. AI đọc bằng cv2.VideoCapture('http://localhost:8000/stream.mjpg')."""
+    """Luồng từ USB camera của Pi cho dashboard và AI."""
     boundary = "frame"
 
     async def gen():

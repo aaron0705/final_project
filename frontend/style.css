@@ -68,7 +68,7 @@ select, .btn {
   position: relative; border-radius: 12px; overflow: hidden; background: #000;
   aspect-ratio: 16 / 9; border: 3px solid transparent; transition: border-color .2s;
 }
-.video-wrap video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.video-wrap video, .video-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .cam-bar {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 6px 4px; font-size: 13px;
 }
