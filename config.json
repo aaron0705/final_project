@@ -1,0 +1,15 @@
+{
+  "fps": 15,
+  "url": "http://127.0.0.1:8000",
+  "distraction_threshold": 0.8,
+  "DISTRACTION_WINDOW_S": 3.0,
+  "YOLO_THRESHOLD": 0.3,
+  "EFFICIENTNET_THRESHOLD": 0.3,
+  "warn_after": 2.0,
+  "ai_timeout": 2.0,
+  "camera_device": "0",
+  "camera_width": 640,
+  "camera_height": 480,
+  "ort_intra_op_threads": 2,
+  "ort_inter_op_threads": 1
+}

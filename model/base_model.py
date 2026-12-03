@@ -1,4 +1,5 @@
 import onnxruntime as ort
+from config import CONFIG
 
 
 class BaseAiModel:
@@ -12,9 +13,18 @@ class BaseAiModel:
         self.input_size = input_size
         self.score_threshold = score_threshold
 
+        # Hai ONNX session chạy tuần tự trên cùng CPU của Pi. Giới hạn thread
+        # tránh mỗi session tự chiếm toàn bộ lõi và tranh CPU với nhau.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = max(1, int(CONFIG["ort_intra_op_threads"]))
+        options.inter_op_num_threads = max(1, int(CONFIG["ort_inter_op_threads"]))
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+
         self.session = ort.InferenceSession(
             model_path,
-            providers=["CPUExecutionProvider"]
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
         )
 
         self.input_name = self.session.get_inputs()[0].name

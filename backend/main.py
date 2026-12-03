@@ -1,13 +1,12 @@
 """Dashboard giám sát tài xế - backend FastAPI + WebSocket.
 
 Luồng dữ liệu thật:
-  USB camera trên Raspberry Pi -> OpenCV -> /stream.mjpg -> AI -> POST /api/pose -> /ws -> dashboard
+  USB camera -> OpenCV/ONNX -> DistractionMonitor -> /api/pose -> /ws -> dashboard
 
-Chạy:  uvicorn main:app --reload --port 8000   (trong thư mục backend/)
+Chạy từ thư mục gốc: python3 -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 """
 import asyncio
 import json
-import os
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -20,7 +19,9 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from .alert import NO_FACE, AlertEngine, classify_direction
+from config import CONFIG
+from .alert import MESSAGES, NO_FACE, AlertEngine, classify_direction
+from distraction_monitor import DistractionMonitor
 
 from model.yolo import YoloOnnx
 from model.efficientNet import EfficientNet
@@ -29,12 +30,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 ONNX_DIR = BASE_DIR / "model" / "onnx"
 
-WARN_AFTER = float(os.getenv("WARN_AFTER", "2.0"))
-AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", os.getenv("LIVE_TIMEOUT", "2.0")))   # AI không gửi dữ liệu quá X giây -> NO_SIGNAL
-CAMERA_DEVICE = os.getenv("CAMERA_DEVICE", "0")
-CAMERA_WIDTH = int(os.getenv("CAMERA_WIDTH", "640"))
-CAMERA_HEIGHT = int(os.getenv("CAMERA_HEIGHT", "480"))
-CAMERA_FPS = int(os.getenv("CAMERA_FPS", "15"))
+WARN_AFTER = float(CONFIG["warn_after"])
+AI_TIMEOUT = float(CONFIG["ai_timeout"])
+CAMERA_DEVICE = str(CONFIG["camera_device"])
+CAMERA_WIDTH = int(CONFIG["camera_width"])
+CAMERA_HEIGHT = int(CONFIG["camera_height"])
+CAMERA_FPS = float(CONFIG["fps"])
+DISTRACTION_WINDOW_S = float(CONFIG["DISTRACTION_WINDOW_S"])
+DISTRACTION_THRESHOLD = float(CONFIG["distraction_threshold"])
 
 VALID_DIRECTIONS = {"FORWARD", "LEFT", "RIGHT", "UP", "DOWN", "NO_FACE"}
 
@@ -49,8 +52,8 @@ CLASS_NAMES = [
 YOLO_INPUT_SIZE = (640, 640)
 EFFICIENTNET_INPUT_SIZE = (224, 224)
 
-YOLO_THRESHOLD = 0.3
-EFFICIENTNET_THRESHOLD = 0.3
+YOLO_THRESHOLD = float(CONFIG["YOLO_THRESHOLD"])
+EFFICIENTNET_THRESHOLD = float(CONFIG["EFFICIENTNET_THRESHOLD"])
 
 yolo = YoloOnnx(
     model_path=str(ONNX_DIR / "yolo.onnx"),
@@ -104,6 +107,8 @@ class PoseIn(BaseModel):
     bbox: Optional[list[float]] = Field(None, min_length=4, max_length=4,
                                         description="[x1, y1, x2, y2] chuẩn hoá 0..1 theo kích thước khung hình")
     timestamp: Optional[float] = None
+    # Kết quả cuối của DistractionMonitor (đã xét cửa sổ 3 giây).
+    distraction_active: Optional[bool] = None
 
     @field_validator("direction")
     @classmethod
@@ -162,7 +167,18 @@ class Hub:
         else:
             direction = NO_FACE      # không có hướng cũng không có góc -> coi như không thấy mặt
         has_face = direction != NO_FACE
-        warning = self.engine.update(direction, now, pose.confidence if has_face else 0.0)
+        if pose.distraction_active is None:
+            warning = self.engine.update(direction, now, pose.confidence if has_face else 0.0)
+        else:
+            # Monitor đã áp dụng luật >80% trong 3 giây; tránh cộng thêm WARN_AFTER.
+            self.engine.reset()
+            warning = {
+                "active": pose.distraction_active,
+                "code": direction if pose.distraction_active else None,
+                "message": MESSAGES.get(direction, "Tài xế mất tập trung") if pose.distraction_active else "",
+                "off_duration": DISTRACTION_WINDOW_S if pose.distraction_active else 0.0,
+                "threshold": DISTRACTION_WINDOW_S,
+            }
 
         def r(v, n=1):
             return None if v is None else round(v, n)
@@ -209,9 +225,10 @@ hub = Hub()
 class PiCamera:
     """Đọc camera USB trên chính Raspberry Pi, không dùng camera trình duyệt."""
 
-    def __init__(self) -> None:
+    def __init__(self, monitor: DistractionMonitor) -> None:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self.monitor = monitor
 
     @staticmethod
     def _source():
@@ -257,6 +274,7 @@ class PiCamera:
 
                     if yolo_result is None:
                         print("No driver detected")
+                        self.monitor.push(None)
 
                     else:
                         print("YOLO RESULT:", yolo_result)
@@ -295,8 +313,9 @@ class PiCamera:
                             label = (
                                 efficient_net_result["class_name"]
                                 if efficient_net_result["is_valid"]
-                                else "Unknown"
+                                else None
                             )
+                            self.monitor.push(label)
 
                             score = efficient_net_result["score"]
 
@@ -314,6 +333,7 @@ class PiCamera:
 
                         else:
                             print("Invalid bounding box")
+                            self.monitor.push(None)
 
                     encoded, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
                     if encoded:
@@ -328,7 +348,13 @@ class PiCamera:
             self._stop.wait(1)
 
 
-pi_camera = PiCamera()
+distraction_monitor = DistractionMonitor(
+    dashboard_url=str(CONFIG["url"]),
+    window_s=DISTRACTION_WINDOW_S,
+    fps=CAMERA_FPS,
+    threshold=DISTRACTION_THRESHOLD,
+)
+pi_camera = PiCamera(distraction_monitor)
 
 
 async def watchdog_task() -> None:
@@ -343,11 +369,13 @@ async def watchdog_task() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    distraction_monitor.start()
     pi_camera.start()
     task = asyncio.create_task(watchdog_task())
     yield
     task.cancel()
     pi_camera.stop()
+    distraction_monitor.stop()
 
 
 app = FastAPI(title="Driver Monitoring Dashboard", lifespan=lifespan)
