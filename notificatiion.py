@@ -1,7 +1,7 @@
 import json
 import os
 import threading
-
+os.environ["SDL_AUDIODRIVER"] = "alsa"
 import pygame
 
 
@@ -9,6 +9,9 @@ PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(PROJECT_DIR, "speaker_config.json")
 _PLAYBACK_THREAD = None
 _PLAYBACK_LOCK = threading.Lock()
+
+
+DEVICE_NAME = "bcm2835 Headphones, bcm2835 Headphones"
 
 
 def load_config():
@@ -33,7 +36,7 @@ def play_mp3_for_duration(mp3_path, duration_seconds):
     if not os.path.isfile(mp3_path):
         raise FileNotFoundError(f"Không tìm thấy file MP3: {mp3_path}")
 
-    pygame.mixer.init()
+    pygame.mixer.init(devicename=DEVICE_NAME)
     try:
         pygame.mixer.music.load(mp3_path)
         pygame.mixer.music.play(-1)

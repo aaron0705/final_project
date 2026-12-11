@@ -1,10 +1,11 @@
 import cv2
 import numpy as np
 from .base_model import BaseAiModel
+import time
 
 
 class YoloOnnx(BaseAiModel):
-    WARMUP_RUNS = 20
+    WARMUP_RUNS = 100
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -60,6 +61,20 @@ class YoloOnnx(BaseAiModel):
 
   
     def predict(self, image):
+        start = time.perf_counter()
         input_tensor = self.preprocess(image)
+        preprocess_time = time.perf_counter() - start
+
+        start = time.perf_counter()
         outputs = self.inference(input_tensor)
-        return self.postprocess(outputs)
+        inference_time = time.perf_counter() - start
+
+        start = time.perf_counter()
+        result = self.postprocess(outputs)
+        postprocess_time = time.perf_counter() - start
+
+        print(f"preprocess time:  {preprocess_time:.3f} ms")
+        print(f"inference time:     {inference_time:.3f} ms")
+        print(f"postprocess time:     {postprocess_time:.3f} ms")
+
+        return result

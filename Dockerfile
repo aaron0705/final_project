@@ -15,13 +15,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsm6 \
     libxext6 \
     libxrender1 \
+    libasound2 libasound2-plugins alsa-utils \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /final_project
 
 COPY requirements.txt .
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip3 install --default-timeout=300 --retries=10 -r requirements.txt
+RUN pip3 install --default-timeout=300 --retries=10 --ignore-installed setuptools -r requirements.txt
 
 COPY . .
 
