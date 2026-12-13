@@ -7,9 +7,13 @@ import urllib.request
 from collections import Counter, deque
 from typing import Optional
 
+from notificatiion import play_mp3_for_duration, load_config, stop_warning
+
 
 STRAIGHT = {"straight", "forward", "front"}
 TO_DASHBOARD = {"left": "LEFT", "right": "RIGHT", "up": "UP", "down": "DOWN"}
+
+SPEAKER_CONFIG = load_config()
 
 
 class Window:
@@ -19,6 +23,7 @@ class Window:
         self.size = max(1, int(round(window_s * fps)))
         self.labels: deque[str] = deque(maxlen=self.size)
         self.threshold = threshold
+
 
     def push(self, label: Optional[str]) -> None:
         normalized = (label or "no_face").strip().lower() or "no_face"
@@ -70,6 +75,7 @@ def _worker(q, flag, url, window_s: float, fps: float, threshold: float,
         try:
             label = q.get(timeout=timeout)
             if label == "__stop__":
+                stop_warning()
                 return
             window.push(label)
         except queue.Empty:
@@ -89,8 +95,17 @@ def _worker(q, flag, url, window_s: float, fps: float, threshold: float,
             flag.value = int(state)
             if state:
                 print(f"MẤT TẬP TRUNG ({ratio:.0%} nhãn không phải straight)", flush=True)
+                try:
+                    play_mp3_for_duration(SPEAKER_CONFIG['mp3_path'], SPEAKER_CONFIG['warning_duration'])
+                except Exception as exc:
+                    print("Không thể phát âm thanh cảnh báo:", exc, flush=True)
+
             else:
                 print("Đã tập trung trở lại", flush=True)
+                try:
+                    stop_warning()
+                except Exception as exc:
+                    print("Không thể dừng âm thanh cảnh báo:", exc, flush=True)
             if url:
                 _send(url, state, top)
             last_sent = time.monotonic()
